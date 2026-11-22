@@ -1,4 +1,11 @@
-import { useEffect, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
   Alert,
@@ -130,6 +137,8 @@ const REVIEW_TEXT = {
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
+const SavedProductsContext = createContext(null);
+const SAVED_KEY = '@g231210383/saved-products/v1';
 
 function productName(product) {
   return PRODUCT_TEXT[product.id]?.name ?? 'Spor malzemesi';
@@ -137,6 +146,128 @@ function productName(product) {
 
 function formatPrice(price) {
   return `${price.toFixed(2).replace('.', ',')} $`;
+}
+
+function ProductCard({ product, onPress }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={styles.card}
+    >
+      <Image
+        source={{ uri: product.thumbnail }}
+        style={styles.image}
+        resizeMode="contain"
+      />
+
+      <View style={styles.info}>
+        <Text style={styles.title}>{productName(product)}</Text>
+        <Text style={styles.price}>{formatPrice(product.price)}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function SavedProductsProvider({ children }) {
+  const [products, setProducts] = useState([]);
+  const [status, setStatus] = useState('loading');
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const writeInProgress = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+
+    async function load() {
+      try {
+        const raw = await AsyncStorage.getItem(SAVED_KEY);
+        const saved = raw === null ? [] : JSON.parse(raw);
+
+        if (
+          !Array.isArray(saved) ||
+          !saved.every(
+            product =>
+              product &&
+              Number.isFinite(product.id) &&
+              Number.isFinite(product.price)
+          )
+        ) {
+          throw new Error('Geçersiz kayıt listesi');
+        }
+
+        if (active) {
+          setProducts(saved);
+          setStatus('ready');
+        }
+      } catch {
+        if (active) {
+          setStatus('error');
+        }
+      }
+    }
+
+    load();
+
+    return () => {
+      active = false;
+    };
+  }, [loadAttempt]);
+
+  function retry() {
+    setStatus('loading');
+    setLoadAttempt(attempt => attempt + 1);
+  }
+
+  async function toggleProduct(product) {
+    if (status !== 'ready' || writeInProgress.current) return;
+
+    writeInProgress.current = true;
+    setSaving(true);
+
+    try {
+      const exists = products.some(item => item.id === product.id);
+      const next = exists
+        ? products.filter(item => item.id !== product.id)
+        : [product, ...products];
+
+      await AsyncStorage.setItem(SAVED_KEY, JSON.stringify(next));
+      setProducts(next);
+    } catch {
+      Alert.alert('Kayıt güncellenemedi', 'Lütfen tekrar dene.');
+    } finally {
+      writeInProgress.current = false;
+      setSaving(false);
+    }
+  }
+
+  return (
+    <SavedProductsContext.Provider
+      value={{ products, status, saving, toggleProduct, retry }}
+    >
+      {children}
+    </SavedProductsContext.Provider>
+  );
+}
+
+function StorageStatus({ status, retry }) {
+  if (status === 'loading') {
+    return <ActivityIndicator accessibilityLabel="Kayıtlar yükleniyor" />;
+  }
+
+  return (
+    <View>
+      <Text style={styles.message}>Kaydedilen ürünler okunamadı.</Text>
+
+      <Pressable
+        accessibilityRole="button"
+        style={styles.saveButton}
+        onPress={retry}
+      >
+        <Text style={styles.saveButtonText}>Tekrar dene</Text>
+      </Pressable>
+    </View>
+  );
 }
 
 function ProductsScreen({ navigation }) {
@@ -159,7 +290,10 @@ function ProductsScreen({ navigation }) {
         }
 
         const data = await response.json();
-        setProducts(data.products);
+
+        if (!controller.signal.aborted) {
+          setProducts(data.products);
+        }
       } catch {
         if (!controller.signal.aborted) {
           setError(true);
@@ -172,11 +306,12 @@ function ProductsScreen({ navigation }) {
     }
 
     loadProducts();
+
     return () => controller.abort();
   }, []);
 
   const searchTerm = search.trim().toLocaleLowerCase('tr-TR');
-  const filteredProducts = products.filter((product) =>
+  const filteredProducts = products.filter(product =>
     productName(product).toLocaleLowerCase('tr-TR').includes(searchTerm)
   );
 
@@ -198,27 +333,18 @@ function ProductsScreen({ navigation }) {
       ) : (
         <FlatList
           data={filteredProducts}
-          keyExtractor={(item) => String(item.id)}
+          keyExtractor={item => String(item.id)}
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
             <Text style={styles.message}>Ürün bulunamadı.</Text>
           }
           renderItem={({ item }) => (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => navigation.navigate('Detay', { product: item })}
-              style={styles.card}
-            >
-              <Image
-                source={{ uri: item.thumbnail }}
-                style={styles.image}
-                resizeMode="contain"
-              />
-              <View style={styles.info}>
-                <Text style={styles.title}>{productName(item)}</Text>
-                <Text style={styles.price}>{formatPrice(item.price)}</Text>
-              </View>
-            </Pressable>
+            <ProductCard
+              product={item}
+              onPress={() =>
+                navigation.navigate('Detay', { product: item })
+              }
+            />
           )}
         />
       )}
@@ -226,18 +352,46 @@ function ProductsScreen({ navigation }) {
   );
 }
 
-function SavedScreen() {
+function SavedScreen({ navigation }) {
+  const { products, status, retry } = useContext(SavedProductsContext);
+
   return (
     <View style={styles.screen}>
-      <Text style={styles.message}>Henüz kayıt yok.</Text>
+      {status === 'ready' ? (
+        <FlatList
+          data={products}
+          keyExtractor={item => String(item.id)}
+          ListEmptyComponent={
+            <Text style={styles.message}>Henüz kayıt yok.</Text>
+          }
+          renderItem={({ item }) => (
+            <ProductCard
+              product={item}
+              onPress={() =>
+                navigation.navigate('Detay', {
+                  product: item,
+                  fromSaved: true,
+                })
+              }
+            />
+          )}
+        />
+      ) : (
+        <StorageStatus status={status} retry={retry} />
+      )}
     </View>
   );
 }
 
 function ProductDetailScreen({ route }) {
   const { product } = route.params;
+  const { products, status, saving, toggleProduct, retry } =
+    useContext(SavedProductsContext);
+
+  const isSaved = products.some(item => item.id === product.id);
   const description =
-    PRODUCT_TEXT[product.id]?.description ?? 'Türkçe açıklama hazırlanıyor.';
+    PRODUCT_TEXT[product.id]?.description ??
+    'Bu ürünün Türkçe açıklaması henüz mevcut değil.';
   const discount = product.discountPercentage ?? 0;
   const discountedPrice = product.price * (1 - discount / 100);
   const photos = product.images?.length
@@ -259,9 +413,11 @@ function ProductDetailScreen({ route }) {
     }
   }
 
-
   return (
-    <ScrollView style={styles.detailScreen} contentContainerStyle={styles.detailContent}>
+    <ScrollView
+      style={styles.detailScreen}
+      contentContainerStyle={styles.detailContent}
+    >
       {photos.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {photos.map((uri, index) => (
@@ -281,12 +437,35 @@ function ProductDetailScreen({ route }) {
       {discount > 0 && (
         <Text style={styles.oldPrice}>{formatPrice(product.price)}</Text>
       )}
-      <Text style={styles.detailPrice}>{formatPrice(discountedPrice)}</Text>
+
+      <Text style={styles.detailPrice}>
+        {formatPrice(discountedPrice)}
+      </Text>
 
       {Number.isFinite(product.stock) && product.stock < 10 && (
         <Text style={styles.stockBadge}>
           {product.stock === 0 ? 'Stokta yok' : `Son ${product.stock} ürün`}
         </Text>
+      )}
+
+      {status === 'ready' ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: saving }}
+          disabled={saving}
+          style={styles.saveButton}
+          onPress={() => toggleProduct(product)}
+        >
+          <Text style={styles.saveButtonText}>
+            {saving
+              ? 'Güncelleniyor…'
+              : isSaved
+                ? 'Kaydedilenlerden kaldır'
+                : 'Kaydet'}
+          </Text>
+        </Pressable>
+      ) : (
+        <StorageStatus status={status} retry={retry} />
       )}
 
       <Pressable
@@ -300,28 +479,41 @@ function ProductDetailScreen({ route }) {
 
       <Text style={styles.sectionTitle}>Ürün bilgileri</Text>
       <Text style={styles.bodyText}>{description}</Text>
-      <Text style={styles.bodyText}>Marka: {product.brand || 'Belirtilmemiş'}</Text>
+
+      <Text style={styles.bodyText}>
+        Marka: {product.brand || 'Belirtilmemiş'}
+      </Text>
+
       <Text style={styles.bodyText}>
         Puan: {product.rating?.toLocaleString('tr-TR') ?? 'Belirtilmemiş'} / 5
       </Text>
+
       <Text style={styles.bodyText}>
-        Stok: {Number.isFinite(product.stock) ? `${product.stock} adet` : 'Belirtilmemiş'}
+        Stok:{' '}
+        {Number.isFinite(product.stock)
+          ? `${product.stock} adet`
+          : 'Belirtilmemiş'}
       </Text>
 
       <Text style={styles.sectionTitle}>Müşteri değerlendirmeleri</Text>
+
       {reviews.length === 0 && (
         <Text style={styles.bodyText}>Henüz değerlendirme yok.</Text>
       )}
+
       {reviews.map((review, index) => (
         <View key={index} style={styles.review}>
           <Text style={styles.title}>★ {review.rating} / 5</Text>
+
           <Text style={styles.bodyText}>
             {review.reviewerName || 'Müşteri'}
           </Text>
+
           <Text style={styles.bodyText}>
             {REVIEW_TEXT[review.comment?.trim()] ??
               'Bu yorumun Türkçe çevirisi henüz mevcut değil.'}
           </Text>
+
           {review.date && (
             <Text style={styles.bodyText}>
               {new Date(review.date).toLocaleDateString('tr-TR')}
@@ -339,7 +531,10 @@ function MainTabs() {
       <Tab.Screen
         name="Ürünler"
         component={ProductsScreen}
-        options={{ title: 'Spor Malzemeleri', tabBarLabel: 'Ürünler' }}
+        options={{
+          title: 'Spor Malzemeleri',
+          tabBarLabel: 'Ürünler',
+        }}
       />
       <Tab.Screen name="Kaydedilenler" component={SavedScreen} />
     </Tab.Navigator>
@@ -348,35 +543,49 @@ function MainTabs() {
 
 export default function App() {
   return (
-    <NavigationContainer>
-      <Stack.Navigator>
-        <Stack.Screen
-          name="AnaSekmeler"
-          component={MainTabs}
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen
-          name="Detay"
-          component={ProductDetailScreen}
-          options={({ navigation }) => ({
-            title: 'Ürün Detayı',
-            headerBackVisible: false,
-            headerLeft: ({ tintColor }) => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Spor Malzemeleri ekranına dön"
-                onPress={() => navigation.goBack()}
-                hitSlop={8}
-              >
-                <Text style={{ color: tintColor ?? '#2457A6', fontSize: 15 }}>
-                  ‹ Spor Malzemeleri
-                </Text>
-              </Pressable>
-            ),
-          })}
-        />
-      </Stack.Navigator>
-    </NavigationContainer>
+    <SavedProductsProvider>
+      <NavigationContainer>
+        <Stack.Navigator>
+          <Stack.Screen
+            name="AnaSekmeler"
+            component={MainTabs}
+            options={{ headerShown: false }}
+          />
+
+          <Stack.Screen
+            name="Detay"
+            component={ProductDetailScreen}
+            options={({ navigation, route }) => ({
+              title: 'Ürün Detayı',
+              headerBackVisible: false,
+              headerLeft: ({ tintColor }) => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    route.params?.fromSaved
+                      ? 'Kaydedilenlere dön'
+                      : 'Spor Malzemeleri ekranına dön'
+                  }
+                  onPress={() => navigation.goBack()}
+                  hitSlop={8}
+                >
+                  <Text
+                    style={{
+                      color: tintColor ?? '#2457A6',
+                      fontSize: 15,
+                    }}
+                  >
+                    {route.params?.fromSaved
+                      ? '‹ Kaydedilenler'
+                      : '‹ Spor Malzemeleri'}
+                  </Text>
+                </Pressable>
+              ),
+            })}
+          />
+        </Stack.Navigator>
+      </NavigationContainer>
+    </SavedProductsProvider>
   );
 }
 
