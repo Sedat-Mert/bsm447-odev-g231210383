@@ -317,14 +317,27 @@ function ProductsScreen({ navigation }) {
 
   return (
     <View style={styles.screen}>
-      <TextInput
-        placeholder="Ürün ara..."
-        placeholderTextColor="#697386"
-        accessibilityLabel="Ürün ara"
-        value={search}
-        onChangeText={setSearch}
-        style={styles.searchInput}
-      />
+      <View style={styles.searchRow}>
+        <TextInput
+          placeholder="Ürün ara..."
+          placeholderTextColor="#697386"
+          accessibilityLabel="Ürün ara"
+          value={search}
+          onChangeText={setSearch}
+          style={styles.searchInput}
+        />
+
+        {search.length > 0 && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Aramayı temizle"
+            onPress={() => setSearch('')}
+            style={styles.clearSearchButton}
+          >
+            <Text style={styles.clearSearchText}>✕</Text>
+          </Pressable>
+        )}
+      </View>
 
       {loading ? (
         <ActivityIndicator size="large" />
@@ -595,13 +608,29 @@ const styles = StyleSheet.create({
     backgroundColor: '#F4F6FA',
     padding: 16,
   },
-  searchInput: {
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
-    padding: 12,
     marginBottom: 12,
+  },
+  searchInput: {
+    flex: 1,
+    padding: 12,
     fontSize: 16,
     color: '#172033',
+  },
+  clearSearchButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clearSearchText: {
+    fontSize: 20,
+    color: '#2457A6',
+    fontWeight: '600',
   },
   card: {
     flexDirection: 'row',
