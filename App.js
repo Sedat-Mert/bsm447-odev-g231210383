@@ -467,7 +467,27 @@ function ProductDetailScreen({ route }) {
           accessibilityState={{ disabled: saving }}
           disabled={saving}
           style={styles.saveButton}
-          onPress={() => toggleProduct(product)}
+          onPress={() => {
+            if (isSaved) {
+              Alert.alert(
+                'Ürünü kaldır',
+                'Bu ürünü kaydedilenlerden kaldırmak istiyor musun?',
+                [
+                  {
+                    text: 'Vazgeç',
+                    style: 'cancel',
+                  },
+                  {
+                    text: 'Kaldır',
+                    style: 'destructive',
+                    onPress: () => toggleProduct(product),
+                  },
+                ]
+              );
+            } else {
+              toggleProduct(product);
+            }
+          }}
         >
           <Text style={styles.saveButtonText}>
             {saving
