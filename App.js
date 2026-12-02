@@ -273,44 +273,77 @@ function StorageStatus({ status, retry }) {
 function ProductsScreen({ navigation }) {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(false);
   const [search, setSearch] = useState('');
+  const requestRef = useRef(null);
 
-  useEffect(() => {
+  async function loadProducts(isRefresh = false) {
+    if (requestRef.current) return;
+
     const controller = new AbortController();
+    requestRef.current = controller;
 
-    async function loadProducts() {
-      try {
-        const response = await fetch(PRODUCTS_URL, {
-          signal: controller.signal,
-        });
+    setError(false);
 
-        if (!response.ok) {
-          throw new Error(`API hatası: ${response.status}`);
-        }
-
-        const data = await response.json();
-
-        if (!controller.signal.aborted) {
-          setProducts(data.products);
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setError(true);
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      }
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
     }
 
+    try {
+      const response = await fetch(PRODUCTS_URL, {
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw new Error(`API hatası: ${response.status}`);
+      }
+
+      const data = await response.json();
+
+      if (!Array.isArray(data.products)) {
+        throw new Error('Geçersiz ürün listesi');
+      }
+
+      if (!controller.signal.aborted) {
+        setProducts(data.products);
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        if (isRefresh) {
+          Alert.alert(
+            'Ürünler yenilenemedi',
+            'İnternet bağlantını kontrol edip tekrar dene.'
+          );
+        } else {
+          setError(true);
+        }
+      }
+    } finally {
+      if (requestRef.current === controller) {
+        requestRef.current = null;
+      }
+
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }
+
+  useEffect(() => {
     loadProducts();
 
-    return () => controller.abort();
+    return () => {
+      requestRef.current?.abort();
+      requestRef.current = null;
+    };
   }, []);
 
   const searchTerm = search.trim().toLocaleLowerCase('tr-TR');
+
   const filteredProducts = products.filter(product =>
     productName(product).toLocaleLowerCase('tr-TR').includes(searchTerm)
   );
@@ -342,12 +375,26 @@ function ProductsScreen({ navigation }) {
       {loading ? (
         <ActivityIndicator size="large" />
       ) : error ? (
-        <Text style={styles.message}>Ürünler yüklenemedi.</Text>
+        <View>
+          <Text style={styles.message}>Ürünler yüklenemedi.</Text>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => loadProducts()}
+            style={styles.saveButton}
+          >
+            <Text style={styles.saveButtonText}>Tekrar dene</Text>
+          </Pressable>
+        </View>
       ) : (
         <FlatList
           data={filteredProducts}
           keyExtractor={item => String(item.id)}
           keyboardShouldPersistTaps="handled"
+          refreshing={refreshing}
+          onRefresh={() => loadProducts(true)}
+          alwaysBounceVertical
+          contentContainerStyle={{ flexGrow: 1 }}
           ListEmptyComponent={
             <Text style={styles.message}>Ürün bulunamadı.</Text>
           }
