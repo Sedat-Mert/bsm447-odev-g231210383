@@ -112,7 +112,7 @@ npx expo-doctor
 
 Uygulamamın Android APK sürümünü EAS Build ile oluşturdum.
 
-[Android APK indirme bağlantım](https://expo.dev/accounts/sedatmrt/projects/bsm447-odev-g231210383/builds/b4ebda57-1ccd-4241-bd59-d45d48775e99)
+[Android APK indirme bağlantım](https://expo.dev/accounts/sedatmrt/projects/bsm447-odev-g231210383/builds/f4e04444-e79f-4ceb-9e72-15595166f009)
 
 APK'yı Android telefona kurarak uygulamamı test ettim.
 Bu sürümü çalıştırmak için Expo Go gerekmiyor.
